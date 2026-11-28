@@ -1,0 +1,9 @@
+# Entitlements map for scripts/macos_sign_notarize.sh sign-tree --entitlements-map.
+# One '<glob> <plist>' pair per line. <glob> matches the path relative to the
+# signed tree (the .pkg payload root); <plist> is relative to this file.
+# Anything not listed is signed with NO entitlements (hardened runtime only):
+# the bundled libvulkan / libMoltenVK / libopenxr_loader dylibs need none.
+#
+# The real app binary lives in Contents/Resources/ (the bundle's
+# CFBundleExecutable is a shell launcher that execs it).
+*Contents/Resources/avatar_handle_vk_macos   app.entitlements

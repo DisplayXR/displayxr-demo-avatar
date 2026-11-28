@@ -22,7 +22,12 @@ on:
       - main
     tags:
       - 'v*'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: 'Sign + notarize the .pkg (tests the release signing path without a tag)'
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -41,13 +46,15 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       docs_only: ${{ steps.filter.outputs.docs_only }}
+      signing_changed: ${{ steps.filter.outputs.signing_changed }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - id: filter
         run: |
-          if [ "${{ github.ref_type }}" = "tag" ]; then
+          # Tags and manual runs always build (a dispatch has no base commit to diff).
+          if [ "${{ github.ref_type }}" = "tag" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -64,6 +71,11 @@ jobs:
             exit 0
           fi
           CHANGED=$(git diff --name-only "$BASE" HEAD)
+          # A PR that touches the macOS signing path signs + notarizes its own
+          # build, so the change is proven before a tag ever depends on it.
+          if echo "$CHANGED" | grep -qE '^(scripts/macos_sign_notarize\.sh|installer/macos/|\.github/workflows/build-macos\.yml)'; then
+            echo "signing_changed=true" >> "$GITHUB_OUTPUT"
+          fi
           NON_DOC=$(echo "$CHANGED" | grep -vE '^(docs/|.*\.md$|LICENSE$|\.github/ISSUE_TEMPLATE/)' || true)
           if [ -n "$CHANGED" ] && [ -z "$NON_DOC" ]; then
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
@@ -112,13 +124,72 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Building installer with VERSION=$VERSION"
 
+      - name: macOS signing gate (#280)
+        if: needs.DetectChanges.outputs.docs_only != 'true'
+        id: signgate
+        env:
+          SIGN_INPUT: ${{ inputs.sign }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          SIGNING_CHANGED: ${{ needs.DetectChanges.outputs.signing_changed }}
+        run: |
+          if [ "$GITHUB_REPOSITORY" != "DisplayXR/displayxr-demo-avatar" ]; then
+            echo "::notice::macOS signing skipped - $GITHUB_REPOSITORY is not the canonical repo; the .pkg ships unsigned."
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "eligible=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$SIGN_INPUT" = "true" ]; then
+            echo "eligible=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "$PR_HEAD_REPO" = "$GITHUB_REPOSITORY" ] && [ "$SIGNING_CHANGED" = "true" ]; then
+            echo "::notice::This PR changes the macOS signing path - signing + notarizing its build as a test (never published)."
+            echo "eligible=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "macOS signing skipped - not a release tag build ($GITHUB_REF); the .pkg ships unsigned."
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Secrets enter the environment ONLY in this step, and only on an eligible
+      # build. The script never echoes them (no `set -x`).
+      - name: Import signing identities into a temporary keychain
+        if: needs.DetectChanges.outputs.docs_only != 'true' && steps.signgate.outputs.eligible == 'true'
+        id: keychain
+        env:
+          MACOS_APP_CERT_P12: ${{ secrets.MACOS_APP_CERT_P12 }}
+          MACOS_APP_CERT_PASSWORD: ${{ secrets.MACOS_APP_CERT_PASSWORD }}
+          MACOS_INSTALLER_CERT_P12: ${{ secrets.MACOS_INSTALLER_CERT_P12 }}
+          MACOS_INSTALLER_CERT_PASSWORD: ${{ secrets.MACOS_INSTALLER_CERT_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          if ! MISSING=$(bash ./scripts/macos_sign_notarize.sh ci-secrets-check); then
+            echo "::notice::macOS signing skipped - org secrets not provisioned: $MISSING. The .pkg ships unsigned."
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Writes DXR_MACOS_{KEYCHAIN,APP_IDENTITY,INSTALLER_IDENTITY} and
+          # DXR_NOTARY_KEY_{PATH,ID} / DXR_NOTARY_ISSUER into $GITHUB_ENV.
+          if bash ./scripts/macos_sign_notarize.sh ci-keychain-setup --env-out "$GITHUB_ENV"; then
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::macOS signing DISABLED - importing the signing identities failed (see log above). The .pkg ships UNSIGNED."
+            bash ./scripts/macos_sign_notarize.sh ci-keychain-teardown || true
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # With the keychain set up, build_installer.sh's sign-tree gives every payload
+      # Mach-O its Developer ID + hardened-runtime signature as its last step.
+      # DXR_MACOS_INSTALLER_IDENTITY is withheld so the product archive comes out
+      # unsigned; it is signed + notarized below, with the unsigned .pkg as the fallback.
       - name: Build demo + installer
         if: needs.DetectChanges.outputs.docs_only != 'true'
         env:
           DISPLAYXR_VERSION: ${{ steps.version.outputs.version }}
+          DXR_MACOS_SIGN_FALLBACK: adhoc
+          DXR_MACOS_SIGN_STATUS_FILE: ${{ runner.temp }}/dxr-macos-sign-status
         # Invoke via `bash` rather than `./...` so the build doesn't depend on
         # the script carrying the git executable bit (it's tracked 100644).
-        run: bash ./scripts/build_macos.sh --installer
+        run: env -u DXR_MACOS_INSTALLER_IDENTITY bash ./scripts/build_macos.sh --installer
 
       - name: Assert .pkg payload (regression guard)
         if: needs.DetectChanges.outputs.docs_only != 'true'
@@ -165,6 +236,129 @@ jobs:
           fi
           echo "PASS: .pkg payload contains app + bundled scene + dylibs."
 
+      - name: Sign, notarize and staple the .pkg (#280)
+        if: needs.DetectChanges.outputs.docs_only != 'true' && steps.keychain.outputs.sign == 'true'
+        id: notarize
+        timeout-minutes: 60
+        env:
+          DXR_MACOS_SIGN_STATUS_FILE: ${{ runner.temp }}/dxr-macos-sign-status
+        run: |
+          set -uo pipefail
+          PKG=$(find _package -maxdepth 1 -name "DisplayXRAvatar-*.pkg" -type f | head -1)
+          [ -n "$PKG" ] || { echo "::error::no DisplayXRAvatar-*.pkg in _package/"; exit 1; }
+          NAME=$(basename "$PKG")
+          if grep -q "adhoc-fallback" "$DXR_MACOS_SIGN_STATUS_FILE" 2>/dev/null; then
+            echo "::warning::$NAME ships UNSIGNED - Developer ID signing of its payload fell back to ad-hoc (see the build step)."
+            echo "result=$NAME=unsigned(payload-fallback)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cp "$PKG" "$RUNNER_TEMP/$NAME.unsigned"
+          # finalize-pkg = productsign -> notarytool submit --wait -> stapler staple;
+          # verify-pkg = pkgutil --check-signature + stapler validate + spctl
+          # --assess --type install "Notarized Developer ID".
+          if bash ./scripts/macos_sign_notarize.sh finalize-pkg "$PKG" 2>&1 | tee "$RUNNER_TEMP/notary.log" \
+             && bash ./scripts/macos_sign_notarize.sh verify-pkg "$PKG"; then
+            echo "::notice::$NAME is Developer ID signed, notarized and stapled."
+            echo "result=$NAME=notarized" >> "$GITHUB_OUTPUT"
+            echo "notarized=true" >> "$GITHUB_OUTPUT"
+          else
+            # Signing never gates publishing.
+            echo "::warning::$NAME ships UNSIGNED - productsign / notarization / stapling failed (see log above). Re-run this job to retry."
+            cp -f "$RUNNER_TEMP/$NAME.unsigned" "$PKG"
+            echo "result=$NAME=unsigned(sign/notarize failed)" >> "$GITHUB_OUTPUT"
+          fi
+          SUBMISSION=$(sed -n 's/.*notarization id=\([^ ]*\) status=\(.*\)$/\1 \2/p' "$RUNNER_TEMP/notary.log" | tail -1)
+          echo "submission=${SUBMISSION:-none}" >> "$GITHUB_OUTPUT"
+
+      # Every Mach-O in the shipped .app: who signed it, hardened runtime, secure
+      # timestamp. On a notarized build each must be Developer ID + runtime +
+      # timestamp, the .app must pass `codesign --verify --deep --strict` and
+      # Gatekeeper (`spctl --assess --type execute`). Then a launch smoke: start
+      # the app through its own launcher and require that it is not killed at
+      # load (an invalid signature or a library-validation refusal is SIGKILL /
+      # a dyld abort before main). The runner has no DisplayXR runtime, so the
+      # app is expected to get as far as the OpenXR loader and stop there.
+      - name: Signature audit + launch smoke
+        if: needs.DetectChanges.outputs.docs_only != 'true'
+        env:
+          NOTARIZED: ${{ steps.notarize.outputs.notarized }}
+        run: |
+          set -euo pipefail
+          PKG=$(find _package -maxdepth 1 -name "DisplayXRAvatar-*.pkg" -type f | head -1)
+          X=$(mktemp -d)
+          pkgutil --expand-full "$PKG" "$X/full"
+          APP="$X/full/avatar.pkg/Payload/Applications/3D Avatar.app"
+          [ -d "$APP" ] || { echo "::error::$APP not found in the expanded payload"; exit 1; }
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          FAIL=0
+          MODE="not notarized"; [ "$NOTARIZED" = "true" ] && MODE="notarized"
+          { echo "### macOS signature audit ($MODE)"; echo
+            echo "| Mach-O | Authority | Hardened runtime | Timestamp |"; echo "|---|---|---|---|"; } >> "$GITHUB_STEP_SUMMARY"
+          audit() {
+            local f="$1" rel="$2" info auth rt ts
+            info=$(codesign -dvv "$f" 2>&1 || true)
+            auth=$(sed -n 's/^Authority=//p' <<<"$info" | head -1)
+            [ -n "$auth" ] || { grep -q 'Signature=adhoc' <<<"$info" && auth=adhoc || auth=unsigned; }
+            grep -q 'flags=.*runtime' <<<"$info" && rt=yes || rt=no
+            ts=$(sed -n 's/^Timestamp=//p' <<<"$info"); ts=${ts:-none}
+            echo "  $rel: $auth | runtime=$rt | timestamp=$ts"
+            echo "| \`$rel\` | $auth | $rt | $ts |" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$NOTARIZED" = "true" ]; then
+              case "$auth" in "Developer ID Application:"*) ;; *) echo "::error::$rel is not Developer ID signed ($auth)"; FAIL=1 ;; esac
+              [ "$rt" = yes ] || { echo "::error::$rel lacks the hardened runtime"; FAIL=1; }
+              [ "$ts" != none ] || { echo "::error::$rel lacks a secure timestamp"; FAIL=1; }
+            fi
+          }
+          N=0
+          while IFS= read -r -d '' f; do
+            file -b "$f" | grep -q 'Mach-O' || continue
+            audit "$f" "${f#"$APP"/}"; N=$((N + 1))
+          done < <(find "$APP" -type f -print0)
+          audit "$APP" "3D Avatar.app"
+          [ "$N" -ge 5 ] || { echo "::error::expected >= 5 Mach-Os in the .app, found $N"; FAIL=1; }
+          if [ "$NOTARIZED" = "true" ]; then
+            codesign -d --entitlements - --xml "$APP/Contents/Resources/avatar_handle_vk_macos" 2>/dev/null | grep -q disable-library-validation \
+              || { echo "::error::avatar_handle_vk_macos lacks the disable-library-validation entitlement"; FAIL=1; }
+            ASSESS=$(spctl --assess --type execute -vv "$APP" 2>&1) || { echo "$ASSESS"; echo "::error::Gatekeeper rejected the .app"; FAIL=1; }
+            echo "$ASSESS"
+            grep -q 'source=Notarized Developer ID' <<<"$ASSESS" || { echo "::error::the .app is not assessed as Notarized Developer ID"; FAIL=1; }
+            { echo; echo '```'; echo "$ASSESS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          [ "$FAIL" -eq 0 ] || exit 1
+
+          # Launch smoke through the bundle's own launcher (CFBundleExecutable).
+          LOG="$X/launch.log"
+          "$APP/Contents/MacOS/3D Avatar" > "$LOG" 2>&1 &
+          PID=$!
+          for _ in $(seq 1 20); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$PID" 2>/dev/null; then
+            kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true
+            RC="still running after 20 s (killed by the smoke)"
+          else
+            set +e; wait "$PID"; RC=$?; set -e
+          fi
+          echo "launch result: $RC"; echo "--- app output (first 60 lines) ---"; head -60 "$LOG"
+          if grep -qiE 'Library not loaded|code signature|not valid for use in process|Symbol not found|dyld\[' "$LOG"; then
+            echo "::error::the app failed to load (dyld / code-signing error above)"; exit 1
+          fi
+          case "$RC" in
+            ''|*[!0-9]*) ;;   # still running = got past load
+            *) [ "$RC" -lt 128 ] || { echo "::error::the app was killed by signal $((RC - 128)) at launch"; exit 1; } ;;
+          esac
+          echo "PASS: the app loads its bundled dylibs under its signature (rc=$RC)."
+
+      - name: Signature summary
+        if: needs.DetectChanges.outputs.docs_only != 'true'
+        env:
+          RESULT: ${{ steps.notarize.outputs.result || 'unsigned (signing not enabled for this build)' }}
+          SUBMISSION: ${{ steps.notarize.outputs.submission }}
+        run: |
+          echo "macOS installer: $RESULT (notary submission: ${SUBMISSION:-none})"
+          { echo "### macOS installer signature"; echo; echo "$RESULT"; echo; echo "notary submission: ${SUBMISSION:-none}"; echo
+            for PKG in _package/*.pkg; do
+              echo "\`$(basename "$PKG")\`"; echo '```'; pkgutil --check-signature "$PKG" 2>&1 | head -6 || true; echo '```'
+            done; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload installer
         if: needs.DetectChanges.outputs.docs_only != 'true'
         uses: actions/upload-artifact@v6
@@ -186,3 +380,10 @@ jobs:
           fail_on_unmatched_files: true
           draft: false
           prerelease: false
+
+      - name: Remove the temporary signing keychain
+        if: always()
+        run: |
+          if [ -f scripts/macos_sign_notarize.sh ]; then
+            bash ./scripts/macos_sign_notarize.sh ci-keychain-teardown
+          fi

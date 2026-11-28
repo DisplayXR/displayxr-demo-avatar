@@ -16,8 +16,11 @@
 #   1. pkgbuild --root <staging>  → avatar.pkg   (component .pkg)
 #   2. productbuild --distribution Distribution.xml ... → DisplayXRAvatar-<v>.pkg
 #
-# The .pkg is ad-hoc signed only (Signature=adhoc). Full Developer ID signing
-# is a parallel effort tracked in DisplayXR/displayxr-runtime#280.
+# Signing: the payload is signed by scripts/macos_sign_notarize.sh sign-tree as the
+# last step before pkgbuild — Developer ID + hardened runtime + secure timestamp
+# when DXR_MACOS_APP_IDENTITY is set (CI on release tags), ad-hoc otherwise. The
+# product archive is signed + notarized afterwards by CI (build-macos.yml), not
+# here (runtime #280; mirrors displayxr-demo-mediaplayer).
 #
 # Runtime dependency: this .pkg expects the DisplayXR runtime .pkg to be
 # installed first. The runtime's postinstall registers
@@ -66,6 +69,26 @@ mkdir -p "$APPS_DIR"
 # resource forks for code-signed Mach-O as `._<name>` entries inside the
 # Payload; those re-appear on extraction but are functionally harmless.
 find "$PAYLOAD_ROOT" \( -name '._*' -o -name '.DS_Store' \) -delete
+
+# --- Final code signature on the payload ----------------------------------
+# MUST stay the last thing that touches the payload: any edit to a Mach-O or to
+# the bundle after this breaks the seal. Signs innermost first (dylibs, then the
+# app binary, then the .app). Entitlements come from
+# installer/macos/entitlements/map. With DXR_MACOS_SIGN_FALLBACK=adhoc (CI on
+# signed builds) a failed Developer ID signature (typically Apple's timestamp
+# server) degrades to ad-hoc instead of failing the build, and is recorded in
+# $DXR_MACOS_SIGN_STATUS_FILE so CI does not try to notarize it.
+SIGN="$SCRIPT_DIR/../../scripts/macos_sign_notarize.sh"
+ENT_MAP="$SCRIPT_DIR/entitlements/map"
+if ! bash "$SIGN" sign-tree "$PAYLOAD_ROOT" --entitlements-map "$ENT_MAP"; then
+    if [ -n "${DXR_MACOS_APP_IDENTITY:-}" ] && [ "${DXR_MACOS_SIGN_FALLBACK:-}" = "adhoc" ]; then
+        echo "::warning::Developer ID signing of the .app failed - falling back to ad-hoc; this .pkg will NOT be notarized"
+        [ -n "${DXR_MACOS_SIGN_STATUS_FILE:-}" ] && echo "adhoc-fallback" >> "$DXR_MACOS_SIGN_STATUS_FILE"
+        DXR_MACOS_APP_IDENTITY="" bash "$SIGN" sign-tree "$PAYLOAD_ROOT" --entitlements-map "$ENT_MAP"
+    else
+        exit 1
+    fi
+fi
 
 # --- pkgbuild: component package ------------------------------------------
 COMPONENT_PKG="$WORK_DIR/avatar.pkg"
