@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	The app runs the DisplayXR runtime in-process (the system-installed
+	openxr_displayxr.dylib, found through the bundled OpenXR loader), which
+	dlopen()s the vendor display-processor and input plug-ins, signed with the
+	vendors' own Team IDs (ADR-019). Library validation would refuse them under
+	the hardened runtime. Same entitlement as displayxr-demo-mediaplayer's player.
+	Nothing here JITs (no allow-jit / allow-unsigned-executable-memory needed).
+	-->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>
