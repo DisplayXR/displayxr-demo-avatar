@@ -57,7 +57,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>CFBundleDisplayName</key>
     <string>${BUNDLE_DISPLAY_NAME}</string>
     <key>CFBundleIconFile</key>
-    <string>avatar</string>
+    <string>Avatar</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -97,23 +97,12 @@ if [ -d "$ARTIFACT_DIR/displayxr" ]; then
 fi
 
 # --- App icon (.icns) ---
-# Generate Contents/Resources/avatar.icns from the 2D workspace logo
-# (displayxr/avatar_icon.png) so the .app shows the avatar logo in Finder /
-# the Dock. iconutil + sips ship with macOS, so this needs no extra deps and
-# keeps the logo single-sourced (no committed .icns binary). CFBundleIconFile
-# in Info.plist points at "avatar".
-ICON_SRC="$ARTIFACT_DIR/displayxr/avatar_icon.png"
+# The committed DisplayXR brand v3 icon (installer/macos/Avatar.icns, every
+# size rendered for its own scale rather than downsampled from the 512 PNG).
+# CFBundleIconFile in Info.plist points at "Avatar".
+ICON_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/Avatar.icns"
 if [ -f "$ICON_SRC" ]; then
-    ICONSET="$(mktemp -d)/avatar.iconset"
-    mkdir -p "$ICONSET"
-    for spec in "16:16x16" "32:16x16@2x" "32:32x32" "64:32x32@2x" \
-                "128:128x128" "256:128x128@2x" "256:256x256" "512:256x256@2x" \
-                "512:512x512" "1024:512x512@2x"; do
-        px="${spec%%:*}"; name="${spec#*:}"
-        sips -z "$px" "$px" "$ICON_SRC" --out "$ICONSET/icon_${name}.png" >/dev/null
-    done
-    iconutil -c icns "$ICONSET" -o "$APP_BUNDLE/Contents/Resources/avatar.icns"
-    rm -rf "$(dirname "$ICONSET")"
+    cp "$ICON_SRC" "$APP_BUNDLE/Contents/Resources/Avatar.icns"
 else
     echo "Warning: $ICON_SRC not found — .app will have no custom icon" >&2
 fi

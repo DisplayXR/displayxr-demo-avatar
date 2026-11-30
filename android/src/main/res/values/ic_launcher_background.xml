@@ -2,8 +2,8 @@
 <!--
     Copyright 2026, The DisplayXR Project and its contributors
     SPDX-License-Identifier: Apache-2.0
-    Adaptive-icon background — sampled from the avatar_icon.png edge color.
 -->
 <resources>
-    <color name="ic_launcher_background">#000000</color>
+    <!-- DisplayXR icon v3: the tile's deep colour (fallback; the adaptive icon uses the gradient drawable). -->
+    <color name="ic_launcher_background">#B82AB0</color>
 </resources>
