@@ -49,6 +49,7 @@
 // CMakeLists.txt fetches it), dxr_submit_views.h is this repo's <repo>/common.
 #include "dxr_view_config.h"
 #include "dxr_submit_views.h"
+#include "dxr_worst_case.h" // INV-4.2: size the atlas once at the stated worst case (+ v27 event fallback)
 
 #include <atomic>
 #include <vector>
@@ -1267,26 +1268,25 @@ push_window_geometry()
 }
 #endif
 
-// Resolve the rendering-mode entry points and enumerate what the runtime/DP
-// advertises. Best-effort: logs each mode so we can see (on this device) whether
-// modes differ in view count/tiling (→ render-loop work) or are a pure DP-side
-// 2D/3D toggle (→ app just requests them). Never fails bring-up.
-bool
-enumerate_rendering_modes()
+// Read the runtime's rendering-mode table (xrEnumerateDisplayRenderingModesDXR)
+// into the per-mode arrays the render loop reads every frame. Called once at
+// bring-up (at_startup: also grows the both-orientations atlas bound the
+// swapchain is sized from) and again on XrEventDataRenderingModeChangedDXR and
+// XrEventDataRenderingModeTableChangedDXR (display_info v27, ADR-066: a
+// screen's 3D mode can change under an unchanged active index). A re-read
+// never touches the atlas bound or the swapchain: it was sized once at the
+// worst case (INV-4.2) and every later table retiles into it (INV-4.9).
+static void
+read_rendering_mode_table(bool at_startup)
 {
-	xrGetInstanceProcAddr(g_instance, "xrEnumerateDisplayRenderingModesDXR",
-	                      (PFN_xrVoidFunction *)&g_pfnEnumModes);
-	xrGetInstanceProcAddr(g_instance, "xrRequestDisplayRenderingModeDXR",
-	                      (PFN_xrVoidFunction *)&g_pfnReqMode);
-	if (g_pfnEnumModes == nullptr || g_pfnReqMode == nullptr) {
-		LOGI("Display rendering-mode ext entry points not resolved — mode switch disabled");
-		return true;
+	if (g_pfnEnumModes == nullptr || g_session == XR_NULL_HANDLE) {
+		return;
 	}
 	uint32_t count = 0;
 	XrResult res = g_pfnEnumModes(g_session, 0, &count, nullptr);
 	if (res != XR_SUCCESS || count == 0) {
 		LOGI("xrEnumerateDisplayRenderingModesDXR: count=%u res=%d", count, (int)res);
-		return true;
+		return;
 	}
 	std::vector<XrDisplayRenderingModeInfoDXR> modes(count);
 	for (auto &m : modes) {
@@ -1296,7 +1296,7 @@ enumerate_rendering_modes()
 	res = g_pfnEnumModes(g_session, count, &count, modes.data());
 	if (res != XR_SUCCESS) {
 		LOGI("xrEnumerateDisplayRenderingModesDXR (fill) res=%d", (int)res);
-		return true;
+		return;
 	}
 	g_rmode_count = count;
 	for (uint32_t i = 0; i < count; ++i) {
@@ -1316,8 +1316,10 @@ enumerate_rendering_modes()
 			// bounds this mode's atlas; take the per-axis max across modes.
 			const uint32_t edge =
 			    m.viewWidthPixels > m.viewHeightPixels ? m.viewWidthPixels : m.viewHeightPixels;
-			if (cols * edge > g_atlas_w) g_atlas_w = cols * edge;
-			if (rows * edge > g_atlas_h) g_atlas_h = rows * edge;
+			if (at_startup) {
+				if (cols * edge > g_atlas_w) g_atlas_w = cols * edge;
+				if (rows * edge > g_atlas_h) g_atlas_h = rows * edge;
+			}
 		}
 		if (m.isActive) {
 			g_rmode_current.store(m.modeIndex, std::memory_order_relaxed);
@@ -1332,6 +1334,24 @@ enumerate_rendering_modes()
 	LOGI("Display rendering modes: %u total, current=%u, requestable=%d",
 	     g_rmode_count, g_rmode_current.load(std::memory_order_relaxed),
 	     (int)g_rmode_requestable);
+}
+
+// Resolve the rendering-mode entry points and enumerate what the runtime/DP
+// advertises. Best-effort: logs each mode so we can see (on this device) whether
+// modes differ in view count/tiling (→ render-loop work) or are a pure DP-side
+// 2D/3D toggle (→ app just requests them). Never fails bring-up.
+bool
+enumerate_rendering_modes()
+{
+	xrGetInstanceProcAddr(g_instance, "xrEnumerateDisplayRenderingModesDXR",
+	                      (PFN_xrVoidFunction *)&g_pfnEnumModes);
+	xrGetInstanceProcAddr(g_instance, "xrRequestDisplayRenderingModeDXR",
+	                      (PFN_xrVoidFunction *)&g_pfnReqMode);
+	if (g_pfnEnumModes == nullptr || g_pfnReqMode == nullptr) {
+		LOGI("Display rendering-mode ext entry points not resolved — mode switch disabled");
+		return true;
+	}
+	read_rendering_mode_table(/*at_startup=*/true);
 	return true;
 }
 
@@ -1415,6 +1435,35 @@ create_swapchains()
 		aw = view_configs[0].recommendedImageRectWidth * 2;
 		ah = view_configs[0].recommendedImageRectHeight;
 	}
+	// INV-4.2 / ADR-066 Amendment 2: size ONCE at the worst case the runtime
+	// states (XrDisplayRenderingWorstCaseDXR, display_info v28, covers every
+	// declared mode of every claimed screen, so a live 3D-mode switch retiles
+	// into this same swapchain). It is stated for the CURRENT orientation, so it
+	// is combined (per-dimension max) with the both-orientations table bound
+	// above, which stays the whole answer on a runtime that states none (< v28).
+	{
+		const uint32_t table_w = aw, table_h = ah;
+		XrDisplayRenderingWorstCaseDXR wc;
+		if (DxrApplyRenderingWorstCase(g_instance, g_system_id, /*displayInfoEnabled=*/1, /*perView=*/0, &aw,
+		                               &ah, &wc)) {
+			if (table_w > aw) {
+				aw = table_w; // the other orientation's bound
+			}
+			if (table_h > ah) {
+				ah = table_h;
+			}
+			LOGI("Swapchain at the runtime's worst case: atlas %ux%u (view %ux%u, %u views) -> %ux%u "
+			     "(the start-up table, both orientations, alone gave %ux%u)",
+			     wc.maxAtlasWidthPixels, wc.maxAtlasHeightPixels, wc.maxViewWidthPixels, wc.maxViewHeightPixels,
+			     wc.maxViewCount, aw, ah, table_w, table_h);
+		} else {
+			LOGW("Runtime states no rendering worst case (XR_DXR_display_info < v28 or no display info): "
+			     "swapchain %ux%u from the start-up table",
+			     aw, ah);
+		}
+	}
+	g_atlas_w = aw;
+	g_atlas_h = ah;
 	g_views[0].width = aw;
 	g_views[0].height = ah;
 
@@ -1777,7 +1826,28 @@ poll_xr_events()
 		} else if (ev.type == (XrStructureType)XR_TYPE_EVENT_DATA_RENDERING_MODE_CHANGED_DXR) {
 			const auto *e = reinterpret_cast<const XrEventDataRenderingModeChangedDXR *>(&ev);
 			LOGI("rendering mode changed: %u -> %u", e->previousModeIndex, e->currentModeIndex);
+			// Re-read the table first (it can change with the mode); the
+			// event's index stays authoritative.
+			read_rendering_mode_table(/*at_startup=*/false);
 			g_rmode_current.store(e->currentModeIndex, std::memory_order_relaxed);
+		} else if (ev.type == XR_TYPE_EVENT_DATA_RENDERING_MODE_TABLE_CHANGED_DXR) {
+			// display_info v27 (ADR-066 C1): the table changed under an
+			// unchanged active index (a live 3D-mode change). Re-read it, adopt
+			// the event's index and retile (the render loop reads the per-mode
+			// arrays every frame). The atlas swapchain is already at the worst
+			// case and is never recreated (ADR-066 Amendment 2, INV-4.9).
+			const auto *e = reinterpret_cast<const XrEventDataRenderingModeTableChangedDXR *>(&ev);
+			if (e->session == g_session) {
+				read_rendering_mode_table(/*at_startup=*/false);
+				if (e->activeModeIndex < 8) {
+					g_rmode_current.store(e->activeModeIndex, std::memory_order_relaxed);
+				}
+				const uint32_t a = g_rmode_current.load(std::memory_order_relaxed);
+				LOGI("rendering mode table changed (active %u, \"%s\"): %u views, tiles %ux%u, flags 0x%llx",
+				     e->activeModeIndex, a < 8 ? g_rmode_names[a] : "?", a < 8 ? g_rmode_vc[a] : 0u,
+				     a < 8 ? g_rmode_cols[a] : 0u, a < 8 ? g_rmode_rows[a] : 0u,
+				     (unsigned long long)e->flags);
+			}
 		} else if (ev.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
 			g_exit_requested = true;
 		}

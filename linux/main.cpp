@@ -95,6 +95,7 @@
 // points the unrendered tail at view 0's subimage (INV-3.4).
 #include "dxr_view_config.h"   // displayxr-common (displayxr::rules) — the one implementation
 #include "dxr_submit_views.h"
+#include "dxr_worst_case.h"   // INV-4.2: size the swapchain once at the runtime's stated worst case (+ v27 event fallback)
 // Display zones (ADR-027): the tiger-zone. The 3D avatar renders rig-framed INTO
 // one bottom-75% zone rect (no squish, 3D content kept out of the top band); the
 // speech bubble is the Local2D layer in the top 25%. XrDisplayZoneDXR is chained
@@ -750,6 +751,10 @@ struct AppXrSession {
     // four tiles, a 2D mode one).
     uint32_t renderingModeTileColumns[8] = {};
     uint32_t renderingModeTileRows[8] = {};
+    // Per-mode view scale (fraction of the display per view). Only the
+    // swapchain's mode-loop fallback reads it (INV-4.2).
+    float renderingModeViewScaleX[8] = {};
+    float renderingModeViewScaleY[8] = {};
     PFN_xrRequestDisplayRenderingModeDXR pfnRequestRenderingMode = nullptr;
 
     // Multi-view atlas capture (I) — XR_DXR_atlas_capture.
@@ -1670,9 +1675,12 @@ static bool CreateVulkanDevice(VkPhysicalDevice physDevice, uint32_t queueFamily
  *
  * Called once after xrCreateSession to ADOPT whatever mode the panel is already
  * in (this leg never forces one at startup), and again after every accepted V /
- * 0-8 request and every XrEventDataRenderingModeChangedDXR, so the submitted
- * view count and the `isRequestable` gate follow the runtime rather than a
- * cached guess.
+ * 0-8 request, every XrEventDataRenderingModeChangedDXR and every
+ * XrEventDataRenderingModeTableChangedDXR (display_info v27, ADR-066: the
+ * screen's 3D mode changed under an unchanged index), so the submitted view
+ * count, the tile grid and the `isRequestable` gate follow the runtime rather
+ * than a cached guess. Never recreates the swapchain (INV-4.9): it is sized
+ * once at the worst case (CreateSwapchain), every table retiles into it.
  */
 static void RefreshRenderingModes(AppXrSession& xr, bool logTable) {
     if (xr.pfnEnumerateRenderingModes == nullptr || xr.session == XR_NULL_HANDLE) return;
@@ -1698,6 +1706,8 @@ static void RefreshRenderingModes(AppXrSession& xr, bool logTable) {
         xr.renderingModeDisplay3D[i] = (modes[i].hardwareDisplay3D == XR_TRUE);
         xr.renderingModeTileColumns[i] = modes[i].tileColumns ? modes[i].tileColumns : 1u;
         xr.renderingModeTileRows[i] = modes[i].tileRows ? modes[i].tileRows : 1u;
+        xr.renderingModeViewScaleX[i] = modes[i].viewScaleX > 0.0f ? modes[i].viewScaleX : 1.0f;
+        xr.renderingModeViewScaleY[i] = modes[i].viewScaleY > 0.0f ? modes[i].viewScaleY : 1.0f;
         if (modes[i].isActive == XR_TRUE) xr.activeRenderingMode = i;
         if (logTable) {
             LOG_INFO("  [%u] %s (views=%u, tiles=%ux%u, 3D=%d%s%s)",
@@ -1998,8 +2008,45 @@ static bool CreateSwapchain(AppXrSession& xr) {
              fmtChoice.fellBack ? " [fell back to formats[0]]" : "");
 
     const auto& view = xr.configViews[0];
+    // Sized ONCE at the worst case the runtime states (INV-4.2, ADR-066
+    // Amendment 2): XrDisplayRenderingWorstCaseDXR (display_info v28) covers
+    // every declared mode of every claimed screen, so a live 3D-mode switch or
+    // a move to another screen retiles into this same swapchain (the per-eye
+    // tile below is clamped to it every frame). Per-dimension maximum with the
+    // historical 2-view SBS envelope and the start-up mode loop (each mode
+    // needs cols x (display x scaleX) by rows x (display x scaleY)), which is
+    // the whole answer on a runtime that states no worst case (< v28).
     uint32_t scWidth = view.recommendedImageRectWidth * 2; // stereo SBS atlas
     uint32_t scHeight = view.recommendedImageRectHeight;
+    if (xr.renderingModeCount > 0 && xr.displayPixelWidth > 0 && xr.displayPixelHeight > 0) {
+        for (uint32_t i = 0; i < xr.renderingModeCount; i++) {
+            const uint32_t w = xr.renderingModeTileColumns[i] *
+                               (uint32_t)std::ceil(xr.displayPixelWidth * xr.renderingModeViewScaleX[i]);
+            const uint32_t h = xr.renderingModeTileRows[i] *
+                               (uint32_t)std::ceil(xr.displayPixelHeight * xr.renderingModeViewScaleY[i]);
+            if (w > scWidth) scWidth = w;
+            if (h > scHeight) scHeight = h;
+        }
+    }
+    {
+        const uint32_t tableW = scWidth, tableH = scHeight;
+        XrDisplayRenderingWorstCaseDXR wc;
+        if (DxrApplyRenderingWorstCase(xr.instance, xr.systemId, xr.hasDisplayInfo ? 1 : 0, /*perView=*/0,
+                                       &scWidth, &scHeight, &wc)) {
+            if (tableW > scWidth) scWidth = tableW;
+            if (tableH > scHeight) scHeight = tableH;
+            LOG_INFO("Swapchain at the runtime's worst case: atlas %ux%u (view %ux%u, %u views) -> %ux%u "
+                     "(the start-up table alone gave %ux%u)",
+                     wc.maxAtlasWidthPixels, wc.maxAtlasHeightPixels, wc.maxViewWidthPixels,
+                     wc.maxViewHeightPixels, wc.maxViewCount, scWidth, scHeight, tableW, tableH);
+        } else {
+            LOG_WARN("Runtime states no rendering worst case (XR_DXR_display_info < v28 or no display info): "
+                     "swapchain %ux%u from the start-up table; a later larger 3D mode is resampled",
+                     scWidth, scHeight);
+        }
+    }
+    if (view.maxImageRectWidth > 0 && scWidth > view.maxImageRectWidth) scWidth = view.maxImageRectWidth;
+    if (view.maxImageRectHeight > 0 && scHeight > view.maxImageRectHeight) scHeight = view.maxImageRectHeight;
 
     XrSwapchainCreateInfo swapchainInfo = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
     swapchainInfo.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT |
@@ -2067,6 +2114,23 @@ static bool PollEvents(AppXrSession& xr) {
             // above refreshes the per-mode table and the isRequestable gate.
             if (e->currentModeIndex < xr.renderingModeCount)
                 xr.activeRenderingMode = e->currentModeIndex;
+            break;
+        }
+        case XR_TYPE_EVENT_DATA_RENDERING_MODE_TABLE_CHANGED_DXR: {
+            // display_info v27 (ADR-066 C1): the table changed under an
+            // unchanged active index (the screen's 3D mode was switched, or the
+            // window moved to a screen whose table differs). Re-read it, adopt
+            // the event's index and retile; the swapchain is already at the
+            // worst case and is never recreated (ADR-066 Amendment 2, INV-4.9).
+            auto* te = (XrEventDataRenderingModeTableChangedDXR*)&event;
+            RefreshRenderingModes(xr, /*logTable=*/true);
+            if (te->activeModeIndex < xr.renderingModeCount)
+                xr.activeRenderingMode = te->activeModeIndex;
+            uint32_t cols = 1, rows = 1;
+            ActiveModeTileGrid(xr, &cols, &rows);
+            LOG_INFO("Rendering mode table changed (active %u): %u views, tiles %ux%u, flags 0x%llx",
+                     te->activeModeIndex, ActiveModeViewCount(xr), cols, rows,
+                     (unsigned long long)te->flags);
             break;
         }
         default: break;
