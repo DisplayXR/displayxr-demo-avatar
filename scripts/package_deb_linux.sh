@@ -14,6 +14,7 @@
 #   /usr/lib/displayxr-demos/<app>/assets/...         bundled sample assets
 #   /usr/bin/<pkg>                                    launcher wrapper (on PATH)
 #   /usr/share/applications/<pkg>.desktop            menu entry
+#   /usr/share/icons/hicolor/<N>x<N>/apps/<pkg>.png  menu icon (linux/hicolor/)
 #   /usr/share/displayxr/apps/<id>.displayxr.json   DisplayXR Shell registration (Ctrl+L)
 #   /usr/lib/displayxr-demos/<app>/displayxr/<icons> its 2D / 3D launcher icons
 #
@@ -123,8 +124,17 @@ Name=$DISPLAY_NAME
 Comment=$DESCRIPTION
 Exec=$PKG
 Terminal=false
+Icon=$PKG
 Categories=$DESKTOP_CATEGORIES
 EOF
+
+# Menu icon: the DisplayXR brand v3 hicolor set (linux/hicolor/<N>x<N>/apps/$PKG.png).
+for icon in "$ROOT"/linux/hicolor/*/apps/"$PKG".png; do
+  [ -f "$icon" ] || continue
+  size="$(basename "$(dirname "$(dirname "$icon")")")"
+  install -D -m 0644 "$icon" "$STAGE/usr/share/icons/hicolor/$size/apps/$PKG.png"
+done
+[ -f "$STAGE/usr/share/icons/hicolor/256x256/apps/$PKG.png" ] || { echo "error: hicolor icon set missing under linux/hicolor/." >&2; exit 1; }
 
 # --- DisplayXR Shell registration (the Ctrl+L launcher) ----------------------
 # On Linux the shell discovers installed apps ONLY from "registered" manifests,

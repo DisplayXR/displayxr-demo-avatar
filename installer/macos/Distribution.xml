@@ -5,6 +5,8 @@
     <os-version min="13.0" />
     <license file="LICENSE" />
     <welcome file="welcome.html" />
+    <background file="background.png" alignment="bottomleft" scaling="none"/>
+    <background-darkAqua file="background-darkAqua.png" alignment="bottomleft" scaling="none"/>
     <choices-outline>
         <line choice="demo" />
     </choices-outline>
