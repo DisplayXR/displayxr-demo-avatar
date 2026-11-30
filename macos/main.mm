@@ -34,6 +34,7 @@
 #include <openxr/XR_DXR_local_3d_zone.h>   // XrCompositionLayerLocal2DDXR (speech bubble)
 #include "dxr_view_config.h"   // displayxr-common: DxrSelectViewConfigType (#1486) + DxrAliasInactiveViews (ADR-041)
 #include "dxr_submit_views.h"              // DxrClampSubmitViewCount — INV-3.1 submit gate
+#include "dxr_worst_case.h"                // INV-4.2: swapchain at the stated worst case (+ v27 event fallback)
 #include "color_policy.h"                  // displayxr-common: _SRGB swapchain rule (ADR-021 / INV-4.6)
 
 #include <cmath>
@@ -1398,6 +1399,54 @@ static bool CreateVulkanDevice(VkPhysicalDevice pd, uint32_t qfi,
     return true;
 }
 
+//! (Re)read the runtime's rendering-mode table (XR_DXR_display_info). Called
+//! once after xrCreateSession and again on XrEventDataRenderingModeChangedDXR
+//! and XrEventDataRenderingModeTableChangedDXR (display_info v27, ADR-066: a
+//! screen's 3D mode can change under an unchanged active index), so the view
+//! count, tile grid and scale the frame loop reads follow the runtime. Never
+//! touches the swapchain: it is sized once at the worst case (INV-4.2/4.9).
+static void EnumerateRenderingModes(AppXrSession& xr, bool logTable) {
+    if (xr.pfnEnumerateDisplayRenderingModesEXT && xr.session != XR_NULL_HANDLE) {
+        uint32_t modeCount = 0;
+        XrResult enumRes = xr.pfnEnumerateDisplayRenderingModesEXT(xr.session, 0, &modeCount, nullptr);
+        if (XR_SUCCEEDED(enumRes) && modeCount > 0) {
+            std::vector<XrDisplayRenderingModeInfoDXR> modes(modeCount);
+            for (uint32_t i = 0; i < modeCount; i++) {
+                modes[i].type = XR_TYPE_DISPLAY_RENDERING_MODE_INFO_DXR;
+                modes[i].next = nullptr;
+            }
+            enumRes = xr.pfnEnumerateDisplayRenderingModesEXT(xr.session, modeCount, &modeCount, modes.data());
+            if (XR_SUCCEEDED(enumRes)) {
+                xr.renderingModeCount = modeCount > 8 ? 8 : modeCount;
+                xr.activeRenderingMode = UINT32_MAX;
+                if (logTable) LOG_INFO("Display rendering modes (%u):", modeCount);
+                for (uint32_t i = 0; i < xr.renderingModeCount; i++) {
+                    strncpy(xr.renderingModeNames[i], modes[i].modeName, XR_MAX_SYSTEM_NAME_SIZE - 1);
+                    xr.renderingModeNames[i][XR_MAX_SYSTEM_NAME_SIZE - 1] = '\0';
+                    xr.renderingModeViewCounts[i] = modes[i].viewCount;
+                    xr.renderingModeScaleX[i] = modes[i].viewScaleX;
+                    xr.renderingModeScaleY[i] = modes[i].viewScaleY;
+                    xr.renderingModeDisplay3D[i] = (modes[i].hardwareDisplay3D == XR_TRUE);
+                    xr.renderingModeTileColumns[i] = modes[i].tileColumns ? modes[i].tileColumns : 1;
+                    xr.renderingModeTileRows[i] = modes[i].tileRows ? modes[i].tileRows : 1;
+                    // display_info v13: the runtime names the mode that is
+                    // already active for this session. Read it instead of
+                    // assuming — the panel may have booted into any mode
+                    // (SIM_DISPLAY_OUTPUT / SIM_DISPLAY_FORCE_MODE on
+                    // sim_display, a workspace controller's choice on hardware).
+                    if (modes[i].isActive == XR_TRUE) xr.activeRenderingMode = i;
+                    if (logTable) LOG_INFO("  [%u] %s (views=%u, scale=%.2fx%.2f, tiles=%ux%u, 3D=%d%s)",
+                        modes[i].modeIndex, modes[i].modeName, modes[i].viewCount,
+                        modes[i].viewScaleX, modes[i].viewScaleY,
+                        xr.renderingModeTileColumns[i], xr.renderingModeTileRows[i],
+                        modes[i].hardwareDisplay3D,
+                        modes[i].isActive == XR_TRUE ? ", ACTIVE" : "");
+                }
+            }
+        }
+    }
+}
+
 static bool CreateSession(AppXrSession& xr, VkInstance vkInstance, VkPhysicalDevice pd,
     VkDevice dev, uint32_t qfi) {
     XrGraphicsBindingVulkanKHR vkBinding = {XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR};
@@ -1498,44 +1547,7 @@ static bool CreateSession(AppXrSession& xr, VkInstance vkInstance, VkPhysicalDev
     }
 
     // Enumerate available rendering modes and store names
-    if (xr.pfnEnumerateDisplayRenderingModesEXT && xr.session != XR_NULL_HANDLE) {
-        uint32_t modeCount = 0;
-        XrResult enumRes = xr.pfnEnumerateDisplayRenderingModesEXT(xr.session, 0, &modeCount, nullptr);
-        if (XR_SUCCEEDED(enumRes) && modeCount > 0) {
-            std::vector<XrDisplayRenderingModeInfoDXR> modes(modeCount);
-            for (uint32_t i = 0; i < modeCount; i++) {
-                modes[i].type = XR_TYPE_DISPLAY_RENDERING_MODE_INFO_DXR;
-                modes[i].next = nullptr;
-            }
-            enumRes = xr.pfnEnumerateDisplayRenderingModesEXT(xr.session, modeCount, &modeCount, modes.data());
-            if (XR_SUCCEEDED(enumRes)) {
-                xr.renderingModeCount = modeCount > 8 ? 8 : modeCount;
-                LOG_INFO("Display rendering modes (%u):", modeCount);
-                for (uint32_t i = 0; i < xr.renderingModeCount; i++) {
-                    strncpy(xr.renderingModeNames[i], modes[i].modeName, XR_MAX_SYSTEM_NAME_SIZE - 1);
-                    xr.renderingModeNames[i][XR_MAX_SYSTEM_NAME_SIZE - 1] = '\0';
-                    xr.renderingModeViewCounts[i] = modes[i].viewCount;
-                    xr.renderingModeScaleX[i] = modes[i].viewScaleX;
-                    xr.renderingModeScaleY[i] = modes[i].viewScaleY;
-                    xr.renderingModeDisplay3D[i] = (modes[i].hardwareDisplay3D == XR_TRUE);
-                    xr.renderingModeTileColumns[i] = modes[i].tileColumns ? modes[i].tileColumns : 1;
-                    xr.renderingModeTileRows[i] = modes[i].tileRows ? modes[i].tileRows : 1;
-                    // display_info v13: the runtime names the mode that is
-                    // already active for this session. Read it instead of
-                    // assuming — the panel may have booted into any mode
-                    // (SIM_DISPLAY_OUTPUT / SIM_DISPLAY_FORCE_MODE on
-                    // sim_display, a workspace controller's choice on hardware).
-                    if (modes[i].isActive == XR_TRUE) xr.activeRenderingMode = i;
-                    LOG_INFO("  [%u] %s (views=%u, scale=%.2fx%.2f, tiles=%ux%u, 3D=%d%s)",
-                        modes[i].modeIndex, modes[i].modeName, modes[i].viewCount,
-                        modes[i].viewScaleX, modes[i].viewScaleY,
-                        xr.renderingModeTileColumns[i], xr.renderingModeTileRows[i],
-                        modes[i].hardwareDisplay3D,
-                        modes[i].isActive == XR_TRUE ? ", ACTIVE" : "");
-                }
-            }
-        }
-    }
+    EnumerateRenderingModes(xr, /*logTable=*/true);
 
     return true;
 }
@@ -1609,6 +1621,28 @@ static bool CreateSwapchains(AppXrSession& xr) {
             }
             if (maxAtlasW > w) w = maxAtlasW;
             if (maxAtlasH > h) h = maxAtlasH;
+        }
+    }
+    // ...and sized ONCE at the worst case the runtime states (INV-4.2, ADR-066
+    // Amendment 2): XrDisplayRenderingWorstCaseDXR (display_info v28) covers
+    // every declared mode of every claimed screen, so a live 3D-mode switch or
+    // a move to another screen retiles into this same swapchain. Per-dimension
+    // maximum with the mode loop above, which is the whole answer on a runtime
+    // that states no worst case (< v28).
+    {
+        const uint32_t tableW = w, tableH = h;
+        XrDisplayRenderingWorstCaseDXR wc;
+        if (DxrApplyRenderingWorstCase(xr.instance, xr.systemId, xr.hasDisplayInfoExt ? 1 : 0, /*perView=*/0,
+                                       &w, &h, &wc)) {
+            if (tableW > w) w = tableW;
+            if (tableH > h) h = tableH;
+            LOG_INFO("Swapchain at the runtime's worst case: atlas %ux%u (view %ux%u, %u views) -> %ux%u "
+                     "(the start-up table alone gave %ux%u)",
+                     wc.maxAtlasWidthPixels, wc.maxAtlasHeightPixels, wc.maxViewWidthPixels,
+                     wc.maxViewHeightPixels, wc.maxViewCount, w, h, tableW, tableH);
+        } else {
+            LOG_WARN("Runtime states no rendering worst case (XR_DXR_display_info < v28 or no display info): "
+                     "swapchain %ux%u from the start-up table; a later larger 3D mode is resampled", w, h);
         }
     }
 
@@ -1940,6 +1974,10 @@ static void PollEvents(AppXrSession& xr) {
         } else if (event.type == (XrStructureType)XR_TYPE_EVENT_DATA_RENDERING_MODE_CHANGED_DXR) {
             // Runtime (or another client / shell) switched rendering mode on us.
             auto* rmc = (XrEventDataRenderingModeChangedDXR*)&event;
+            // Re-read the table first (it can change with the mode); the
+            // event's index stays authoritative.
+            EnumerateRenderingModes(xr, /*logTable=*/false);
+            g_input.renderingModeCount = xr.renderingModeCount;
             if (rmc->currentModeIndex < xr.renderingModeCount) {
                 g_input.currentRenderingMode = rmc->currentModeIndex;
                 g_msLastMode = rmc->currentModeIndex; // keep the ramp's from-mode in sync
@@ -1948,6 +1986,23 @@ static void PollEvents(AppXrSession& xr) {
                     rmc->previousModeIndex, rmc->currentModeIndex,
                     xr.renderingModeNames[rmc->currentModeIndex]);
             }
+        } else if (event.type == (XrStructureType)XR_TYPE_EVENT_DATA_RENDERING_MODE_TABLE_CHANGED_DXR) {
+            // display_info v27 (ADR-066 C1): the table changed under an
+            // unchanged active index (the screen's 3D mode was switched, or the
+            // window moved to a screen whose table differs). Re-read it, adopt
+            // the event's index and retile; the frame loop reads view count,
+            // tiles and scale from the table every frame. The swapchain is
+            // already at the worst case and is never recreated (INV-4.9).
+            auto* te = (XrEventDataRenderingModeTableChangedDXR*)&event;
+            EnumerateRenderingModes(xr, /*logTable=*/true);
+            g_input.renderingModeCount = xr.renderingModeCount;
+            if (te->activeModeIndex < xr.renderingModeCount) {
+                g_input.currentRenderingMode = te->activeModeIndex;
+                g_msLastMode = te->activeModeIndex; // keep the ramp's from-mode in sync
+                UpdateTopBarButtonTitles(xr);
+            }
+            LOG_INFO("Rendering mode table changed (active %u, flags 0x%llx)",
+                     te->activeModeIndex, (unsigned long long)te->flags);
         } else if (event.type == (XrStructureType)XR_TYPE_EVENT_DATA_MCP_TOOL_CALL_DXR) {
             // An agent invoked one of our XR_DXR_mcp_tools tools (#22).
             HandleMcpToolCall(xr, (const XrEventDataMCPToolCallDXR*)&event);
