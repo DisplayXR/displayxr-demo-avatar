@@ -1,0 +1,10 @@
+#!/bin/bash
+# preinstall — remove the pre-rename app bundle so an upgrade does not leave two
+# copies in /Applications. The .app was renamed "3D Avatar.app" -> "DXR Avatar.app".
+# Only that exact old path is touched. $3 = target volume ("/" normally).
+OLD_APP="${3%/}/Applications/3D Avatar.app"
+if [ -d "$OLD_APP" ]; then
+    echo "preinstall: removing pre-rename bundle $OLD_APP"
+    rm -rf "$OLD_APP"
+fi
+exit 0

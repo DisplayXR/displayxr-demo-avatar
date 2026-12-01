@@ -1,4 +1,4 @@
-; DisplayXR 3D Avatar Demo — Windows Installer
+; DXR Avatar — Windows Installer
 ; Copyright 2026, DisplayXR
 ; SPDX-License-Identifier: Apache-2.0
 ;
@@ -62,7 +62,7 @@
 ;--------------------------------
 ; General
 
-Name "DisplayXR 3D Avatar Demo ${VERSION}"
+Name "DXR Avatar ${VERSION}"
 !ifdef INNER
     ; Throwaway inner installer: only emits the uninstaller to %TEMP%.
     OutFile "$%TEMP%\DisplayXRAvatarSetup_inner.exe"
@@ -127,8 +127,8 @@ ShowUninstDetails show
 !define MUI_HEADERIMAGE_BITMAP "${SOURCE_DIR}\installer\assets\nsis_header.bmp"
 !define MUI_WELCOMEFINISHPAGE_BITMAP   "${SOURCE_DIR}\installer\assets\nsis_welcome.bmp"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "${SOURCE_DIR}\installer\assets\nsis_welcome.bmp"
-!define MUI_WELCOMEPAGE_TITLE "DisplayXR 3D Avatar Demo Setup"
-!define MUI_WELCOMEPAGE_TEXT "This will install the 3D Avatar demo for the DisplayXR runtime.$\r$\n$\r$\nThe DisplayXR runtime must be installed first."
+!define MUI_WELCOMEPAGE_TITLE "DXR Avatar Setup"
+!define MUI_WELCOMEPAGE_TEXT "This will install DXR Avatar for the DisplayXR runtime.$\r$\n$\r$\nThe DisplayXR runtime must be installed first."
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -181,7 +181,7 @@ FunctionEnd
 ;--------------------------------
 ; Install
 
-Section "3D Avatar Demo" SecDemo
+Section "DXR Avatar" SecDemo
     SectionIn RO
 
     ; Match the runtime installer's 64-bit registry view so HKLM keys land
@@ -234,7 +234,7 @@ Section "3D Avatar Demo" SecDemo
     FileWrite $0 '{$\r$\n'
     FileWrite $0 '  "schema_version": 1,$\r$\n'
     FileWrite $0 '  "id": "avatar",$\r$\n'
-    FileWrite $0 '  "name": "3D Avatar",$\r$\n'
+    FileWrite $0 '  "name": "Avatar",$\r$\n'
     FileWrite $0 '  "type": "3d",$\r$\n'
     FileWrite $0 '  "category": "demo",$\r$\n'
     FileWrite $0 '  "display_mode": "auto",$\r$\n'
@@ -267,7 +267,7 @@ Section "3D Avatar Demo" SecDemo
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 !endif
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\DisplayXRAvatar" \
-        "DisplayName" "DisplayXR 3D Avatar Demo"
+        "DisplayName" "DXR Avatar"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\DisplayXRAvatar" \
         "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\DisplayXRAvatar" \
@@ -296,8 +296,14 @@ SectionEnd
 
 Section "Start Menu Shortcut" SecShortcut
     SetShellVarContext all
+    ; Shortcut working dir = $OUTPATH at CreateShortCut time; pin it to the
+    ; install dir.
+    SetOutPath "$INSTDIR"
+    ; Pre-rename name (before "DXR Avatar"): an upgrade would otherwise leave
+    ; the old .lnk behind next to the new one.
+    Delete "$SMPROGRAMS\DisplayXR\3D Avatar.lnk"
     CreateDirectory "$SMPROGRAMS\DisplayXR"
-    CreateShortCut "$SMPROGRAMS\DisplayXR\3D Avatar.lnk" \
+    CreateShortCut "$SMPROGRAMS\DisplayXR\DXR Avatar.lnk" \
         "$INSTDIR\avatar_handle_vk_win.exe" "" \
         "$INSTDIR\avatar_handle_vk_win.exe" 0
 SectionEnd
@@ -339,7 +345,8 @@ Section "Uninstall"
     RMDir "$INSTDIR"
     RMDir "$PROGRAMFILES64\DisplayXR\Demos"
 
-    ; Start menu shortcut.
+    ; Start-menu shortcut (current name and the pre-rename name).
+    Delete "$SMPROGRAMS\DisplayXR\DXR Avatar.lnk"
     Delete "$SMPROGRAMS\DisplayXR\3D Avatar.lnk"
     ; Don't RMDir $SMPROGRAMS\DisplayXR — the runtime's own shortcuts may
     ; still live there.
@@ -353,9 +360,9 @@ SectionEnd
 ; Version metadata
 
 VIProductVersion "${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_PATCH}.0"
-VIAddVersionKey "ProductName" "DisplayXR 3D Avatar Demo"
+VIAddVersionKey "ProductName" "DXR Avatar"
 VIAddVersionKey "CompanyName" "DisplayXR"
 VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 DisplayXR"
-VIAddVersionKey "FileDescription" "DisplayXR 3D Avatar Demo Installer"
+VIAddVersionKey "FileDescription" "DXR Avatar Installer"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"

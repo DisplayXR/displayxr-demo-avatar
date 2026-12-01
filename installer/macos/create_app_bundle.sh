@@ -20,11 +20,11 @@
 set -e
 
 ARTIFACT_DIR="${1:?Usage: $0 <artifact-dir> [output.app]}"
-APP_BUNDLE="${2:-3D Avatar.app}"
+APP_BUNDLE="${2:-DXR Avatar.app}"
 BINARY_NAME="avatar_handle_vk_macos"
 VERSION="${DISPLAYXR_VERSION:-1.0.0}"
 
-BUNDLE_DISPLAY_NAME="3D Avatar"
+BUNDLE_DISPLAY_NAME="DXR Avatar"
 BUNDLE_ID="com.displayxr.avatar"
 
 if [ ! -f "$ARTIFACT_DIR/bin/$BINARY_NAME" ]; then

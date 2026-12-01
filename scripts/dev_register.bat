@@ -61,7 +61,7 @@ set "EXE_FWD=%EXE_PATH:\=/%"
     echo {
     echo   "schema_version": 1,
     echo   "id": "avatar-dev",
-    echo   "name": "3D Avatar (dev)",
+    echo   "name": "Avatar (dev)",
     echo   "type": "3d",
     echo   "category": "demo",
     echo   "display_mode": "auto",

@@ -877,7 +877,7 @@ static bool CreateMacOSWindow(uint32_t width, uint32_t height, int32_t panelLeft
     // frame; see the B handler). AvatarWindow keeps it focusable while borderless.
     g_window = [[AvatarWindow alloc] initWithContentRect:frame
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-    [g_window setTitle:@"DisplayXR 3D Avatar"];
+    [g_window setTitle:@"DXR Avatar"];
     [g_window setDelegate:delegate];
 
     // Float above other windows so the avatar stays on top even when another app
@@ -1210,7 +1210,7 @@ static bool InitializeOpenXR(AppXrSession& xr) {
              xr.cursorDepthSpecVersion);
 
     XrInstanceCreateInfo ci = {XR_TYPE_INSTANCE_CREATE_INFO};
-    strncpy(ci.applicationInfo.applicationName, "DisplayXR 3D Avatar", sizeof(ci.applicationInfo.applicationName));
+    strncpy(ci.applicationInfo.applicationName, "DXR Avatar", sizeof(ci.applicationInfo.applicationName));
     ci.applicationInfo.applicationVersion = 1;
     strncpy(ci.applicationInfo.engineName, "None", sizeof(ci.applicationInfo.engineName));
     ci.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
@@ -1325,7 +1325,7 @@ static bool CreateVulkanInstance(AppXrSession& xr, VkInstance& vkInstance) {
 
     VkApplicationInfo ai = {};
     ai.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    ai.pApplicationName = "DisplayXR 3D Avatar";
+    ai.pApplicationName = "DXR Avatar";
     ai.apiVersion = VK_API_VERSION_1_2;
     VkInstanceCreateInfo ci = {};
     ci.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -2599,7 +2599,7 @@ int main(int argc, char** argv) {
     signal(SIGINT, SignalHandler);
     signal(SIGTERM, SignalHandler);
 
-    LOG_INFO("=== DisplayXR 3D Avatar (Vulkan) + External macOS Window ===");
+    LOG_INFO("=== DXR Avatar (Vulkan) + External macOS Window ===");
 
     // Pre-session rendering-mode hint from SIM_DISPLAY_OUTPUT.
     //

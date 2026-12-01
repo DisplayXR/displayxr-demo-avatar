@@ -1,4 +1,4 @@
-# DisplayXR Demo — 3D Avatar
+# DXR Avatar
 
 A transparent, click-through **3D avatar** that floats over your desktop on a
 glasses-free 3D display, built on the DisplayXR runtime via OpenXR with Vulkan.

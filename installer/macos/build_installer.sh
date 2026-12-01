@@ -52,7 +52,7 @@ echo "    workdir:     $WORK_DIR"
 
 # --- Stage payload --------------------------------------------------------
 # pkgbuild --root <root> --install-location / lays $root's children at /.
-# We want the .app at /Applications/3D Avatar.app, so the
+# We want the .app at /Applications/DXR Avatar.app, so the
 # staging tree is $WORK_DIR/payload/Applications/<name>.app.
 PAYLOAD_ROOT="$WORK_DIR/payload"
 APPS_DIR="$PAYLOAD_ROOT/Applications"
@@ -62,7 +62,7 @@ mkdir -p "$APPS_DIR"
 # bundle ends up there directly. The script needs DISPLAYXR_VERSION in the
 # environment; we already exported it (or it inherits).
 ( cd "$APPS_DIR" && DISPLAYXR_VERSION="$VERSION" \
-    bash "$SCRIPT_DIR/create_app_bundle.sh" "$ARTIFACT_DIR" "3D Avatar.app" )
+    bash "$SCRIPT_DIR/create_app_bundle.sh" "$ARTIFACT_DIR" "DXR Avatar.app" )
 
 # Strip stray AppleDouble metadata / `.DS_Store` files from the staging
 # tree if any crept in via cp. Note: pkgbuild's cpio path still encodes
@@ -92,8 +92,27 @@ fi
 
 # --- pkgbuild: component package ------------------------------------------
 COMPONENT_PKG="$WORK_DIR/avatar.pkg"
+# --- Rename migration: component plist + preinstall --------------------------
+# The .app was renamed "3D Avatar.app" -> "DXR Avatar.app" (DXR naming).
+# 1. Not relocatable: by default pkgbuild marks a bundle relocatable, so an
+#    upgrade over the old-named .app (same bundle id) would be installed INTO
+#    that old path. Pin every bundle to its payload path instead.
+# 2. preinstall removes the old-named .app (that exact path only) so the user
+#    is not left with two copies.
+COMPONENT_PLIST="$WORK_DIR/component.plist"
+pkgbuild --analyze --root "$PAYLOAD_ROOT" "$COMPONENT_PLIST"
+i=0
+while plutil -extract "$i" xml1 -o /dev/null "$COMPONENT_PLIST" >/dev/null 2>&1; do
+    plutil -replace "$i.BundleIsRelocatable" -bool NO "$COMPONENT_PLIST"
+    i=$((i + 1))
+done
+[ "$i" -ge 1 ] || { echo "Error: no bundle found in $COMPONENT_PLIST" >&2; exit 1; }
+PKG_SCRIPTS="$SCRIPT_DIR/scripts"
+
 pkgbuild \
     --root "$PAYLOAD_ROOT" \
+    --component-plist "$COMPONENT_PLIST" \
+    --scripts "$PKG_SCRIPTS" \
     --identifier com.displayxr.avatar \
     --version "$VERSION" \
     --install-location / \

@@ -112,7 +112,7 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="DisplayXR Avatar">
+        android:label="DXR Avatar">
 
         <!--
             ADR-036 D6 / runtime#1033: the app samples this window's on-screen

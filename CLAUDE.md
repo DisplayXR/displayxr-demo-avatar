@@ -404,7 +404,7 @@ Two capture paths, both readable on a flat monitor:
 The compositor file-trigger screenshot does **not** work for the in-process VK
 compositor — use the two dumps above, or ask the user to eyeball the live SR
 display (the harness can't reach the window for input or see the 3D output).
-Window title is `DisplayXR 3D Avatar`. Caveat: an atlas capture is a single
+Window title is `DXR Avatar`. Caveat: an atlas capture is a single
 arbitrary frame — for the animated tiger the pose is uncontrolled; recapture.
 
 ## Shell tile

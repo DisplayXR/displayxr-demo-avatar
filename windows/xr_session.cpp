@@ -183,7 +183,7 @@ bool InitializeOpenXR(XrSessionManager& xr) {
     XrInstanceCreateInfo createInfo = {XR_TYPE_INSTANCE_CREATE_INFO};
     // Shown as the client tile title in workspace mode — keep it the product
     // name, not the scaffold's internal codename.
-    strcpy_s(createInfo.applicationInfo.applicationName, "DisplayXR 3D Avatar");
+    strcpy_s(createInfo.applicationInfo.applicationName, "DXR Avatar");
     createInfo.applicationInfo.applicationVersion = 1;
     strcpy_s(createInfo.applicationInfo.engineName, "None");
     createInfo.applicationInfo.engineVersion = 0;
@@ -398,7 +398,7 @@ bool CreateVulkanInstance(XrSessionManager& xr, VkInstance& vkInstance) {
 
     VkApplicationInfo appInfo = {};
     appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    appInfo.pApplicationName = "DisplayXR 3D Avatar";
+    appInfo.pApplicationName = "DXR Avatar";
     appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
     appInfo.pEngineName = "None";
     appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);

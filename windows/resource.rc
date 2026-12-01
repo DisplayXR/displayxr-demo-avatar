@@ -21,12 +21,12 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName",      "The DisplayXR Project"
-            VALUE "FileDescription",  "DisplayXR 3D Avatar"
+            VALUE "FileDescription",  "DXR Avatar"
             VALUE "FileVersion",      "1.0.0.0"
             VALUE "InternalName",     "avatar_handle_vk_win"
             VALUE "LegalCopyright",   "Copyright 2026 The DisplayXR Project and its contributors"
             VALUE "OriginalFilename", "avatar_handle_vk_win.exe"
-            VALUE "ProductName",      "DisplayXR 3D Avatar"
+            VALUE "ProductName",      "DXR Avatar"
             VALUE "ProductVersion",   "1.0.0.0"
         END
     END

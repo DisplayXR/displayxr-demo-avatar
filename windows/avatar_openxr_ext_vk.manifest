@@ -6,7 +6,7 @@
     name="DisplayXR.AvatarOpenXRExtVK"
     type="win32"
   />
-  <description>DisplayXR 3D Avatar OpenXR Vulkan Application</description>
+  <description>DXR Avatar OpenXR Vulkan Application</description>
 
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>
