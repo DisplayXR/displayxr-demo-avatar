@@ -76,7 +76,7 @@ extern "C" int stbi_write_png(char const* filename, int w, int h, int comp,
 static const char* APP_NAME = "avatar_handle_vk_win";
 
 static const wchar_t* WINDOW_CLASS = L"DisplayXRAvatarClass";
-static const wchar_t* WINDOW_TITLE = L"DisplayXR 3D Avatar";
+static const wchar_t* WINDOW_TITLE = L"DXR Avatar";
 
 // Speech-bubble swapchain texture. Generous + roughly 4:1 so the rounded panel
 // can be rendered into an aspect-matched SUB-RECT of it (sized to the live top-25%
@@ -4166,7 +4166,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         MessageBox(nullptr, L"Failed to initialize logging", L"Warning", MB_OK | MB_ICONWARNING);
     }
 
-    LOG_INFO("=== DisplayXR 3D Avatar (Vulkan) ===");
+    LOG_INFO("=== DXR Avatar (Vulkan) ===");
 
     // Dynamic-recenter pins: default pin X+Y (avatar's historical behaviour),
     // leave Z as the free W/S dolly. DXR_RECENTER_PIN=XYZ|XY|Z|- overrides.

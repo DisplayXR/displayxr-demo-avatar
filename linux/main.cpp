@@ -902,7 +902,7 @@ static bool CreateAppWindow(AppXrSession& xr) {
     desc.panel_top = pry;
     desc.panel_width = (uint32_t)prw;
     desc.panel_height = (uint32_t)prh;
-    desc.title = "DisplayXR Avatar";
+    desc.title = "DXR Avatar";
     desc.app_id = "com.displayxr.avatar";
     // Always transparent-CAPABLE (ARGB on X11): the session's alpha mode is
     // fixed at xrCreateSession; AVATAR_TRANSPARENT=0 / Ctrl+T only change
@@ -1439,7 +1439,7 @@ static bool InitializeOpenXR(AppXrSession& xr, DxrWindowBackend requestedBackend
     LOG_INFO("XR_DXR_workspace_client_input: %s", hasWorkspaceInput ? "ENABLED" : "NOT FOUND");
 
     XrInstanceCreateInfo createInfo = {XR_TYPE_INSTANCE_CREATE_INFO};
-    strncpy(createInfo.applicationInfo.applicationName, "DisplayXR 3D Avatar",
+    strncpy(createInfo.applicationInfo.applicationName, "DXR Avatar",
             sizeof(createInfo.applicationInfo.applicationName) - 1);
     createInfo.applicationInfo.applicationVersion = 1;
     strncpy(createInfo.applicationInfo.engineName, "None",
@@ -1554,7 +1554,7 @@ static bool CreateVulkanInstance(AppXrSession& xr, VkInstance& vkInstance) {
 
     VkApplicationInfo appInfo = {};
     appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    appInfo.pApplicationName = "DisplayXR 3D Avatar";
+    appInfo.pApplicationName = "DXR Avatar";
     appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
     appInfo.pEngineName = "None";
     appInfo.apiVersion = VK_API_VERSION_1_1;
@@ -2963,7 +2963,7 @@ static bool RenderTigerZone(AppXrSession& xr, const XrFrameState& frameState,
 int main(int argc, char** argv) {
     signal(SIGINT, SignalHandler);
     signal(SIGTERM, SignalHandler);
-    LOG_INFO("=== DisplayXR Avatar (Linux, app-owned transparent overlay — X11 or Wayland) ===");
+    LOG_INFO("=== DXR Avatar (Linux, app-owned transparent overlay — X11 or Wayland) ===");
 
     // --platform=x11|wayland|auto (default auto: a capability probe).
     DxrWindowBackend requestedBackend = DxrWindowBackend::Auto;

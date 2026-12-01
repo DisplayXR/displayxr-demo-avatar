@@ -212,6 +212,9 @@ jobs:
             ls -la "$EXPAND_DIR/expand/" || true
             exit 1
           fi
+          # DXR rename migration: the component must carry the preinstall that
+          # removes the pre-rename .app (installer/macos/scripts/preinstall).
+          [ -e "$(dirname "$PAYLOAD")/Scripts" ] || { echo "::error::preinstall Scripts missing from $(basename "$(dirname "$PAYLOAD")")"; exit 1; }
           gunzip -c "$PAYLOAD" | cpio -i -t > "$EXPAND_DIR/files" 2>/dev/null
 
           MISSING=0
@@ -223,12 +226,12 @@ jobs:
               MISSING=1
             fi
           }
-          assert_present 'Applications/3D Avatar\.app/Contents/MacOS/3D Avatar' "launcher"
-          assert_present 'Applications/3D Avatar\.app/Contents/Resources/avatar_handle_vk_macos' "demo binary"
-          assert_present 'Applications/3D Avatar\.app/Contents/Resources/sample\.glb' "bundled scene"
-          assert_present 'Applications/3D Avatar\.app/Contents/Resources/lib/libMoltenVK' "MoltenVK"
-          assert_present 'Applications/3D Avatar\.app/Contents/Resources/lib/libvulkan' "Vulkan loader"
-          assert_present 'Applications/3D Avatar\.app/Contents/Resources/lib/libopenxr_loader' "OpenXR loader"
+          assert_present 'Applications/DXR Avatar\.app/Contents/MacOS/DXR Avatar' "launcher"
+          assert_present 'Applications/DXR Avatar\.app/Contents/Resources/avatar_handle_vk_macos' "demo binary"
+          assert_present 'Applications/DXR Avatar\.app/Contents/Resources/sample\.glb' "bundled scene"
+          assert_present 'Applications/DXR Avatar\.app/Contents/Resources/lib/libMoltenVK' "MoltenVK"
+          assert_present 'Applications/DXR Avatar\.app/Contents/Resources/lib/libvulkan' "Vulkan loader"
+          assert_present 'Applications/DXR Avatar\.app/Contents/Resources/lib/libopenxr_loader' "OpenXR loader"
           if [ "$MISSING" -ne 0 ]; then
             echo "Payload listing:"
             cat "$EXPAND_DIR/files"
@@ -287,7 +290,7 @@ jobs:
           PKG=$(find _package -maxdepth 1 -name "DisplayXRAvatar-*.pkg" -type f | head -1)
           X=$(mktemp -d)
           pkgutil --expand-full "$PKG" "$X/full"
-          APP="$X/full/avatar.pkg/Payload/Applications/3D Avatar.app"
+          APP="$X/full/avatar.pkg/Payload/Applications/DXR Avatar.app"
           [ -d "$APP" ] || { echo "::error::$APP not found in the expanded payload"; exit 1; }
           codesign --verify --deep --strict --verbose=2 "$APP"
           FAIL=0
@@ -314,7 +317,7 @@ jobs:
             file -b "$f" | grep -q 'Mach-O' || continue
             audit "$f" "${f#"$APP"/}"; N=$((N + 1))
           done < <(find "$APP" -type f -print0)
-          audit "$APP" "3D Avatar.app"
+          audit "$APP" "DXR Avatar.app"
           [ "$N" -ge 5 ] || { echo "::error::expected >= 5 Mach-Os in the .app, found $N"; FAIL=1; }
           if [ "$NOTARIZED" = "true" ]; then
             codesign -d --entitlements - --xml "$APP/Contents/Resources/avatar_handle_vk_macos" 2>/dev/null | grep -q disable-library-validation \
@@ -328,7 +331,7 @@ jobs:
 
           # Launch smoke through the bundle's own launcher (CFBundleExecutable).
           LOG="$X/launch.log"
-          "$APP/Contents/MacOS/3D Avatar" > "$LOG" 2>&1 &
+          "$APP/Contents/MacOS/DXR Avatar" > "$LOG" 2>&1 &
           PID=$!
           for _ in $(seq 1 20); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done
           if kill -0 "$PID" 2>/dev/null; then

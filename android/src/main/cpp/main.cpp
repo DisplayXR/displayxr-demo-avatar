@@ -911,7 +911,7 @@ create_instance(struct android_app *app)
 	create_info.type = XR_TYPE_INSTANCE_CREATE_INFO;
 	create_info.next = &android_info;
 	std::strncpy(create_info.applicationInfo.applicationName,
-	             "DisplayXR 3D Avatar", XR_MAX_APPLICATION_NAME_SIZE - 1);
+	             "DXR Avatar", XR_MAX_APPLICATION_NAME_SIZE - 1);
 	create_info.applicationInfo.applicationVersion = 1;
 	std::strncpy(create_info.applicationInfo.engineName, "displayxr",
 	             XR_MAX_ENGINE_NAME_SIZE - 1);
@@ -1002,7 +1002,7 @@ create_vulkan_instance()
 	}
 	VkApplicationInfo app_info = {};
 	app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-	app_info.pApplicationName = "DisplayXR 3D Avatar";
+	app_info.pApplicationName = "DXR Avatar";
 	app_info.applicationVersion = 1;
 	app_info.pEngineName = "displayxr";
 	app_info.engineVersion = 1;
