@@ -1463,6 +1463,19 @@ static void UpdateClickRegion(HWND hwnd) {
     SetWindowRgn(hwnd, rgn, TRUE);  // OS takes ownership of rgn
 }
 
+// The console display is off (idle timeout, lid, Modern Standby). Set from
+// WM_POWERBROADCAST on the window thread, read by the render loop, which then
+// submits nothing: on a machine in Modern Standby the GPU is throttled, frames
+// take seconds and the driver can time the engine out (LiveKernelEvent 141 on
+// Adreno), after which this app's submits fail for good and the avatar is
+// gone when the display comes back. The runtime only stops a session that
+// opted in to XR_DXR_window_visibility and is not the foreground window, so
+// the app gates itself.
+std::atomic<bool> g_displayOff{false};
+// GUID_CONSOLE_DISPLAY_STATE, spelled out so no <initguid.h> ordering matters.
+static const GUID kGuidConsoleDisplayState =
+    {0x6FE69556, 0x704A, 0x47A0, {0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47}};
+
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     // RMB-drag move, before the scene input pump so a drag never doubles as a
     // scene gesture. Only starts while borderless (decorated mode has a title
@@ -1623,6 +1636,21 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
 
+    case WM_POWERBROADCAST:
+        if (wParam == PBT_POWERSETTINGCHANGE && lParam != 0) {
+            const POWERBROADCAST_SETTING* ps = (const POWERBROADCAST_SETTING*)lParam;
+            if (IsEqualGUID(ps->PowerSetting, kGuidConsoleDisplayState) &&
+                ps->DataLength >= sizeof(DWORD)) {
+                // 0 = off, 1 = on, 2 = dimmed (still lit).
+                const bool off = (*(const DWORD*)ps->Data == 0);
+                if (g_displayOff.exchange(off) != off) {
+                    LOG_INFO("Display %s - rendering %s", off ? "off" : "on",
+                             off ? "paused" : "resumed");
+                }
+            }
+        }
+        return TRUE;
+
     case WM_CLOSE:
         if (g_xr && g_xr->session != XR_NULL_HANDLE && g_xr->sessionRunning) {
             xrRequestExitSession(g_xr->session);
@@ -1696,6 +1724,15 @@ static HWND CreateAppWindow(HINSTANCE hInstance, int width, int height) {
     if (!hwnd) {
         LOG_ERROR("Failed to create window, error: %lu", GetLastError());
         return nullptr;
+    }
+
+    // Display on/off edges arrive as WM_POWERBROADCAST (the current state is
+    // delivered once right after registering). Never unregistered: the handle
+    // dies with the window.
+    if (!RegisterPowerSettingNotification(hwnd, &kGuidConsoleDisplayState,
+                                          DEVICE_NOTIFY_WINDOW_HANDLE)) {
+        LOG_WARN("RegisterPowerSettingNotification failed (%lu) - rendering is not "
+                 "paused while the display is off", GetLastError());
     }
 
     // Accept dropped models (WM_DROPFILES). WS_EX_ACCEPTFILES is an EXTENDED
@@ -2566,6 +2603,19 @@ static void RenderThreadFunc(
         // Shared displayxr-common pump: session bookkeeping + XR_DXR_mcp_tools
         // dispatch via the app-supplied mcpToolHandler hook (common #18, #30).
         PollEvents(*xr);
+
+        // ── Display-off gate ────────────────────────────────────────────────
+        // Nothing can be seen, so nothing is rendered or submitted (see
+        // g_displayOff). Events keep pumping above; DXR_AVATAR_RENDER_DISPLAY_OFF=1
+        // restores the old behaviour for A/B.
+        static const bool s_renderDisplayOff = [] {
+            const char* e = std::getenv("DXR_AVATAR_RENDER_DISPLAY_OFF");
+            return e && std::atoi(e) != 0;
+        }();
+        if (!s_renderDisplayOff && g_displayOff.load(std::memory_order_relaxed)) {
+            Sleep(100);
+            continue;
+        }
 
         // ── Idle throttle gate ──────────────────────────────────────────────
         // Placed after PollEvents (events must keep pumping while throttled) and
@@ -3733,7 +3783,18 @@ static void RenderThreadFunc(
                             // runtime composes on the same queue. (The release
                             // moved below UpdateSilhouette for exactly this: the
                             // silhouette rides the same submit.)
-                            g_modelRenderer.endFrame();
+                            {
+                                // A failing submit leaves an empty frame with no
+                                // other trace (ModelRenderer reports to stderr,
+                                // which a windowed app does not have).
+                                const VkResult sr = g_modelRenderer.endFrame();
+                                static bool s_submitFailLogged = false;
+                                if (sr != VK_SUCCESS && !s_submitFailLogged) {
+                                    s_submitFailLogged = true;
+                                    LOG_ERROR("Frame submit failed (VkResult %d) - the avatar "
+                                              "will not be drawn; logged once", (int)sr);
+                                }
+                            }
                             if (zonesFrame) ReleaseWindowSpaceImage(g_zoneSwapchain);
                             else            ReleaseSwapchainImage(*xr);
                         } else {
