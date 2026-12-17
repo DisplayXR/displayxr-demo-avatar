@@ -345,7 +345,26 @@ bool ModelRenderer::createRenderTargets() {
     // each extra sample is another full-tile colour+depth write plus more resolve
     // traffic, so this is the cheapest large win available. DXR_AVATAR_MSAA
     // (1|2|4|8, 0 == 1) overrides for A/B measurement.
-    if (const char* e = std::getenv("DXR_AVATAR_MSAA")) {
+    //
+    // Windows on a Qualcomm Adreno GPU defaults to 1x instead: with the driver
+    // that shipped in December 2026 (qcdx8480 32.0.172.0, Vulkan 1.4.351) a
+    // multisampled target comes out with holes in the second eye whenever the
+    // two views differ (holes that move with the head, flicker when still), and
+    // 1x is clean. Seen on a Snapdragon X2 / Adreno X2-45; the Android Adreno
+    // driver is a different one and keeps 2x. DXR_AVATAR_MSAA still overrides.
+    const char* msaaEnv = std::getenv("DXR_AVATAR_MSAA");
+#ifdef _WIN32
+    if (msaaEnv == nullptr) {
+        VkPhysicalDeviceProperties gpu;
+        vkGetPhysicalDeviceProperties(physDevice_, &gpu);
+        if (gpu.vendorID == 0x5143 /* Qualcomm */) {
+            msaaSamples_ = VK_SAMPLE_COUNT_1_BIT;
+            std::printf("ModelRenderer: Qualcomm Adreno on Windows - MSAA off by default "
+                        "(driver corrupts the second eye; DXR_AVATAR_MSAA overrides)\n");
+        }
+    }
+#endif
+    if (const char* e = msaaEnv) {
         switch (std::atoi(e)) {
             case 0: case 1: msaaSamples_ = VK_SAMPLE_COUNT_1_BIT; break;
             case 2:         msaaSamples_ = VK_SAMPLE_COUNT_2_BIT; break;
